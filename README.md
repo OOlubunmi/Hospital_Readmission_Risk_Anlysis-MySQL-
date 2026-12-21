@@ -50,7 +50,6 @@ The SQL workflow performs these preparation steps:
 
 ## Findings and Analysis
 
-The SQL workflow is designed to produce these findings from the dataset:
 - Circulatory and diabetes diagnosis had the highest readmission rates among all diagnosis categories and both exceeded the average readmission rate.
 - Patients with more prior inpatient visits in the prior year showed a substantially elevated readmission risk, supporting prior utilization as a strong predictive signal
 - Discharge disposition mattered significantly. Patients discharged to certain facility types showed measurably different readmission rates than those discharged home
