@@ -1,0 +1,415 @@
+/* INSPECTING THE SOURCE TABLE
+Preview the mapping table and a sample of the raw data */
+
+SELECT * 
+FROM _readmissionshospital.ids_mapping_raw;
+
+select *
+from _readmissionshospital.diabetic_data_raw
+limit 10;
+
+/* COUNT ROWS IN EACH COURCE TABLE
+Establish how many records each table contains before processing */
+select count(*)
+from _readmissionshospital.diabetic_data_raw;
+
+select count(*)
+from _readmissionshospital.ids_mapping_raw;
+
+/* REPLACING THE QUESTION MARKS (/) WITH SQL NULLS
+	This converts the ? placeholders to missing values in the selcted columns */
+    
+update _readmissionshospital.diabetic_data_raw
+set	race = nullif(race, '?'),
+	weight = nullif(weight, '?'),
+    payer_code = nullif(payer_code, '?'),
+    medical_specialty = nullif(medical_specialty, '?'),
+	diag_2 = nullif(diag_2, '?'),
+    diag_3 = nullif(diag_3, '?');
+    
+-- Turning off the safe mode to subequently update or delete statement 
+set	SQL_SAFE_UPDATES=0;
+
+/* CHECK AND CHANGE THE TYPE OF diag_1
+	Check how many diag_1 values are NULL, then set the column to a text type so diagnosis codes and ? can be represented. */
+select	count(*)
+from _readmissionshospital.diabetic_data_raw
+where diag_1 is null;
+
+Alter table	_readmissionshospital.diabetic_data_raw
+modify column diag_1 varchar(20) null;
+
+Update _readmissionshospital.diabetic_data_raw
+set diag_1 = null
+where	diag_1 = '?';
+
+/* QUANTIFY MISSING DATA
+	Calculate the percentage of records that have NULL values in each listed column. */
+SELECT
+    ROUND(100.0 * SUM(weight IS NULL) / COUNT(*), 1) AS pct_missing_weight,
+    ROUND(100.0 * SUM(payer_code IS NULL) / COUNT(*), 1) AS pct_missing_payer,
+    ROUND(100.0 * SUM(race IS NULL) / COUNT(*), 1) AS pct_missing_race,
+    ROUND(100.0 * SUM(medical_specialty IS NULL) / COUNT(*), 1) AS pct_missing_medical_sp,
+    ROUND(100.0 * SUM(diag_1 IS NULL) / COUNT(*), 1) AS pct_missing_diag_1,
+    ROUND(100.0 * SUM(diag_2 IS NULL) / COUNT(*), 1) AS pct_missing_diag_2,
+    ROUND(100.0 * SUM(diag_3 IS NULL) / COUNT(*), 1) AS pct_missing_diag_3
+FROM _readmissionshospital.diabetic_data_raw;
+
+/* DROP THE `WEIGHT` COLUMN
+	Remove the column because the existing comment says it is about 97% empty. */
+alter table	_readmissionshospital.diabetic_data_raw
+drop column weight;
+
+/* FIND PATIENTS WITH MULTIPLE RECORDS
+	Identify patient numbers appearing in more than one encounter.*/
+select
+	patient_nbr,
+    count(*) as encounter_count
+from	_readmissionshospital.diabetic_data_raw
+group by patient_nbr
+having	count(*) > 1
+order by encounter_count
+limit	10;
+
+/* CREATE A TABLE WITH ONE SELECTED ENCOUNTER PER PATIOENT
+	Build a deduplicated table using each patient’s minimum encounter ID */
+create table _readmissionshospital.diabetic_data_dedup as
+select t.*
+from _readmissionshospital.diabetic_data_raw as t
+inner join (
+select 
+	patient_nbr,
+    min(encounter_id) as first_encounter
+from _readmissionshospital.diabetic_data_raw
+group by patient_nbr) first_enc
+on	t.patient_nbr = first_enc.patient_nbr
+and t.encounter_id = first_enc.first_encounter;
+
+select count(*) from _readmissionshospital.diabetic_data_dedup;
+
+/* REVIEW DISCHARGE DISPOSITION COUNTS AND DESCRIPTIONS
+	Inspect the distribution of discharge disposition IDs and locate descriptions related to hospice, expiration, or death. */
+select 
+	discharge_disposition_id,
+	count(*) as encounter_count
+from _readmissionshospital.diabetic_data_raw
+group by discharge_disposition_id
+order by encounter_count desc;
+
+select *
+from _readmissionshospital.ids_mapping_raw
+where description like '%Hospice%' 
+or description like '%Expired%' 
+or description like '%Deceased%';
+
+-- 11, 13, 14, 19, 20, 21, 26
+
+/* DELETE SELECTED DISCHARGE DISPOSITION IDs
+	Remove deduplicated encounters with the listed disposition IDs*/
+delete from _readmissionshospital.diabetic_data_dedup
+where discharge_disposition_id in (11, 13, 14, 19, 20, 21, 26);
+
+/* CTREATE AND INSPECT MAPPING TABLES
+	Check mapping data, create tables for discharge disposition and admission source descriptions, and inspect their columns.*/
+select *
+from _readmissionshospital.ids_mapping_raw;
+
+create table _readmissionshospital.discharge_disposition_map (
+	discharge_disposition_id int,
+    description varchar(150)
+);
+
+create table _readmissionshospital.admission_source_map (
+	admission_source_id int,
+    description varchar(150)
+    );
+
+describe _readmissionshospital.discharge_disposition_map;
+describe _readmissionshospital.admission_source_map;
+
+/* LOAD DISCHARGE DISPOSITION DESCRIPTION
+	Insert the provided ID-to-description pairs into the discharge disposition map. */
+insert into _readmissionshospital.discharge_disposition_map (discharge_disposition_id, description) values	
+(1, 'Discharged to home'),
+(2, 'Discharged/transferred to another short term hospital'),
+(3, 'Discharged/transferred to SNF'),
+(4, 'Discharged/transferred to ICF'),
+(5, 'Discharged/transferred to another type of inpatient care institution'),
+(6, 'Discharged/transferred to home with home health service'),
+(7,	'Left AMA'),
+(8,	'Discharged/transferred to home under care of Home IV provider'),
+(9,	'Admitted as an inpatient to this hospital'),
+(10, 'Neonate discharged to another hospital for neonatal aftercare'),
+(11, 'Expired'),
+(12, 'Still patient or expected to return for outpatient services'),
+(13, 'Hospice / home'),
+(14, 'Hospice / medical facility'),
+(15, 'Discharged/transferred within this institution to Medicare approved swing bed'),
+(16, 'Discharged/transferred/referred another institution for outpatient services'),
+(17, 'Discharged/transferred/referred to this institution for outpatient services'),
+(18, 'NULL'),
+(19, 'Expired at home. Medicaid only, hospice.'),
+(20, 'Expired in a medical facility. Medicaid only, hospice.'),
+(21, 'Expired, place unknown. Medicaid only, hospice.'),
+(22, 'Discharged/transferred to another rehab fac including rehab units of a hospital .'),
+(23, 'Discharged/transferred to a long term care hospital.'),
+(24, 'Discharged/transferred to a nursing facility certified under Medicaid but not certified under Medicare.'),
+(25, 'Not Mapped'),
+(26, 'Unknown/Invalid'),
+(30, 'Discharged/transferred to another Type of Health Care Institution not Defined Elsewhere'),
+(27, 'Discharged/transferred to a federal health care facility.'),
+(28, 'Discharged/transferred/referred to a psychiatric hospital of psychiatric distinct part unit of a hospital'),
+(29, 'Discharged/transferred to a Critical Access Hospital (CAH).');
+
+/* LOAD ADMISSION SOURCE DESCRIPTION
+	Insert the provided admission source ID-to-description pairs.*/
+insert into _readmissionshospital.admission_source_map (admission_source_id, description) values	
+(1, 'Physician Referral'),
+(2,	'Clinic Referral'),
+(3,	'HMO Referral'),
+(4, 'Transfer from a hospital'),
+(5,	'Transfer from a Skilled Nursing Facility (SNF)'),
+(6,	'Transfer from another health care facility'),
+(7,	'Emergency Room'),
+(8,	'Court/Law Enforcement'),
+(9, 'Not Available'),
+(10, 'Transfer from critical access hospital'),
+(11, 'Normal Delivery'),
+(12, 'Premature Delivery'),
+(13, 'Sick Baby'),
+(14, 'Extramural Birth'),
+(15, 'Not Available'),
+(17, 'NULL'),
+(18, 'Transfer From Another Home Health Agency'),
+(19, 'Readmission to Same Home Health Agency'),
+(20, 'Not Mapped'),
+(21, 'Unknown/Invalid'),
+(22, 'Transfer from hospital inpt/same fac reslt in a sep claim'),
+(23, 'Born inside this hospital'),
+(24, 'Born outside this hospital'),
+(25, 'Transfer from Ambulatory Surgery Center'),
+(26, 'Transfer from Hospice');
+
+/* VERIFY THE MAPPING TABLE CONTENT
+	Review the rows inserted into both mapping tables. */
+select *
+from _readmissionshospital.admission_source_map;
+select*
+from _readmissionshospital.discharge_disposition_map;
+
+/* PREVIEW THE DUPLICATED TABLE
+	Inspect a sample of the processed data. */
+select *
+from _readmissionshospital.diabetic_data_dedup
+limit 50;
+
+/* ADD AND POPULATE AGE MIDPOINTS
+	Add a numeric midpoint for each age bracket. */
+Alter table _readmissionshospital.diabetic_data_dedup
+add column age_midpoint int;
+
+Update _readmissionshospital.diabetic_data_dedup
+set age_midpoint = case
+	when age = '[0-10)' then (10+0)/2
+    when age = '[10-20)' then (10+20)/2
+    when age = '[20-30)' then (20+30)/2
+    when age = '[30-40)' then (30+40)/2
+    when age = '[40-50)' then (40+50)/2
+    when age = '[50-60)' then (50+60)/2
+    when age = '[60-70)' then (60+70)/2
+    when age = '[70-80)' then (70+80)/2
+    when age = '[80-90)' then (80+90)/2
+    when age = '[90-100)' then (90+100)/2
+end;
+
+/* EXPLORATORY ANALYSIS */
+/* EXPLORE READMISSION COUNTS BY CATEGORY
+	Calculate the count and share of encounters for each readmitted category. */
+select	
+	readmitted,
+	count(*) as encounter_count,
+    round (
+    count(*) *100 / 
+    (select count(*) 
+    from _readmissionshospital.diabetic_data_dedup), 1) 
+    as pct_of_total
+from _readmissionshospital.diabetic_data_dedup
+Group by readmitted
+order by encounter_count desc;
+    
+/* EXPLORE READMISSION COUNTS BY AGE
+	Summarize encounters and under-30-day readmissions for each age bracket and midpoint */
+select
+	age,
+    age_midpoint,
+    count(*) as total_encounters,
+    sum(readmitted = '<30') as readmitted_under_30,
+    round(sum(readmitted = '<30') / count(*) * 100, 1) as readmission_rate_pct
+from _readmissionshospital.diabetic_data_dedup
+group by age, age_midpoint
+order by age_midpoint;
+
+/* EXPLORE READMISSION BY ADMISSION TYPE
+	Join encounter data to its mapping descriptions and calculate the readmission rate for each admission type */
+select
+	m.description as admission_type,
+    count(*) as total_encounter,
+    round(sum(readmitted ='<30') / count(*) *100.0, 1) as readmission_rate_pct
+from _readmissionshospital.diabetic_data_dedup as d
+join _readmissionshospital.ids_mapping_raw as m
+on d.admission_type_id = m.admission_type_id
+group by m.description
+order by readmission_rate_pct desc;
+
+
+/* ADAVANCED TECHNIQUES */
+/* CREATE A PATIENT RISK ANALYSIS BASE 
+	Select encounter, patient, age, utilization, diagnosis, and readmission fields, and create a binary indicator for readmission within 30 days. */
+
+with patient_risk_base  as (
+	select
+		encounter_id,
+        patient_nbr,
+        age_midpoint,
+        time_in_hospital,
+        num_medications,
+        num_lab_procedures,
+        number_diagnoses,
+        number_inpatient,
+        number_emergency,
+        number_outpatient,
+        diag_1,
+        readmitted,
+        case when readmitted = '<30' 
+        then 1 else 0
+        end as is_readmitted_30
+	from _readmissionshospital.diabetic_data_dedup
+)
+select * 
+from patient_risk_base
+limit 20;  
+
+/* RANK MEDICATION COUNT WITHIN AGE GROUP
+	Rank encounters by medication count separately for each age midpoint group */
+with patient_risk_base as (
+	select 	encounter_id, 
+			age_midpoint, 	
+            num_medications, 
+            readmitted,
+	case when readmitted = '<30' 
+        then 1 else 0
+        end as is_readmitted_30
+	from _readmissionshospital.diabetic_data_dedup
+)
+select
+	encounter_id, 
+	age_midpoint, 	
+	num_medications, 
+	rank() over (partition by age_midpoint order by num_medications desc) as med_rank_age_group
+from patient_risk_base
+order by age_midpoint, med_rank_age_group
+limit 200;
+
+/* ASSIGN INPATIENT UTILIZATION QUARTILES
+	Divide encounters into four groups according to number_inpatient, in descending order. */
+With patient_risk_base as (
+	select
+    encounter_id, 
+	number_inpatient, 	
+	readmitted, 
+    case when readmitted = '<30' then 1 else 0 
+    end as is_readmitted_30
+from _readmissionshospital.diabetic_data_dedup
+)
+select 
+	encounter_id, 
+	number_inpatient, 	
+	ntile(4) over (order by number_inpatient desc) as risk_quartile
+from patient_risk_base;
+
+/* ASSIGN MEDICATION AND SIAGNOSIS COMPLEXITY TIERS 
+	Categorize each encounter by medication burden and diagnosis count */
+select
+	encounter_id,
+    num_medications,
+    Case 
+    when num_medications <= 10 then 'Low'
+    when num_medications between 11 and 20 then 'Medium'
+    else 'High'
+end as medication_burden_tier,
+case
+	when number_diagnoses <= 5 then 'Low Complexity'
+	when number_diagnoses between 6 and 9 then 'Modrate Complexity'
+	Else 'High Complexity'
+End as diagnosis_complexity_tier
+from _readmissionshospital.diabetic_data_dedup;
+
+/* COMPARE DISGNOSIS CATEGORY RATES WITH THE OVERALL AVERAGE
+	Categorize primary diagnoses and select categories whose under-30-day readmission rate exceeds the average across the categorized records. */
+/* diag_1 notes
+	390 - 459: Diseases of the Circulatory system
+	460 - 519: Diseases of the respiratory system
+    520 - 579: Diseases of the digestive system
+    580 - 629: Diseases of the genitourinary system
+    800 - 999: Injury and Poisioning */
+
+with diag_categorized as (
+	select
+		encounter_id,
+        readmitted,
+        case
+			when diag_1 like '250%' then 'Diabetes'
+            when cast(left(diag_1, 3) as unsigned) between 390 and 459 then 'Circulatory'
+            when cast(left(diag_1, 3) as unsigned) between 460 and 519 then 'Respiratory'
+            when cast(left(diag_1, 3) as unsigned) between 520 and 579 then 'Digestive'
+            when cast(left(diag_1, 3) as unsigned) between 580 and 629 then 'Genitourinary'
+            when cast(left(diag_1, 3) as unsigned) between 800 and 999 then 'Injury / Poisioning'
+		else 'other'
+	End as diagnosis_category,
+    case when readmitted = '<30' then 1 else 0 end as is_readmitted_30
+    from _readmissionshospital.diabetic_data_dedup
+    where diag_1 is not null
+)
+select
+	diagnosis_category,
+    count(*) as total_encounters,
+    round(100 * avg(is_readmitted_30), 1) as readmitted_rate_pct
+from diag_categorized
+group by diagnosis_category
+Having avg(is_readmitted_30) > (
+	select avg(is_readmitted_30)
+    from diag_categorized
+)
+order by readmitted_rate_pct desc; -- Answers business question 1
+
+-- Asnwering actual Business Questions
+/*	Finding 1. Top diagnosis categories driving readmission
+	Finding 2. Does a medication change at discharge after readmission?*/
+    -- Calculate the overall under-30-day readmission rate: Count all encounters and calculate the percentage where readmitted equals '<30'. 
+select
+	'change',
+    count(*) as total_encounters,
+    round(100 * sum(readmitted = '<30') / count(*), 1) as readmission_rate_pct
+from _readmissionshospital.diabetic_data_dedup
+group by 'change';
+
+-- Finding 3. Discharge disposition impact: discharge dispositions associated with readmissions
+select
+	m.description as discharge_disposition,
+    count(*) As total_encounters,
+    round(100.0 * sum(d.readmitted = '<30') / count(*), 1) As readmission_rate_pct
+from _readmissionshospital.diabetic_data_dedup as d
+join _readmissionshospital.discharge_disposition_map as m
+	on d.discharge_disposition_id = m.discharge_disposition_id
+group by m.description
+Having count(*) > 100
+order by readmission_rate_pct desc
+limit 10;
+   
+-- Finding 4. AIC testing and readmisson: Summarize readmission by A1C result
+select 
+	A1Cresult,
+    count(*) as total_encounters,
+	round(100.0 * sum(readmitted = '<30') / count(*), 1) As readmission_rat
+from _readmissionshospital.diabetic_data_dedup
+group by A1Cresult;
