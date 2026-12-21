@@ -1,4 +1,4 @@
-# Hospital Readmissions SQL Analysis
+# Hospital Readmissions Analysis - SQL 
 
 ![Hospital](https://images.unsplash.com/photo-1587351021759-3e566b6af7cc?auto=format&fit=crop&w=1200&q=80)
 
