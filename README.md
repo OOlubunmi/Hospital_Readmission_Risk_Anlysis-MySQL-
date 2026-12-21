@@ -6,7 +6,7 @@
 
 Hospitals may face financial penalties when patients are readmitted within 30 days of discharge. This project examines ten years of data from 130 US hospitals to identify patient, diagnosis, and care patterns associated with higher readmission risk. The goal is to help care teams identify patients who may need additional support, focus follow-up resources, and reduce avoidable readmissions.
 
-## Dataset and Tool Used
+## Dataset
 
 **Diabetes 130-US Hospitals for Years 1999–2008**
 The dataset contains hospital encounters for patients with diabetes, collected from 130 US hospitals over ten years.
